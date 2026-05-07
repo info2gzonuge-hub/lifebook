@@ -478,7 +478,7 @@
     if(dateInput && !dateInput.value) dateInput.value = `${yyyy}-${mm}-${dd}`;
   }
 
-  // 年度收支汇总（不变，保留原样）
+  // 年度收支汇总（保留原样）
   function renderBkYearlySummary(){
     const mode = bkChartMode;
     const container = document.getElementById('bkTableContainer');
@@ -489,7 +489,7 @@
       let totalInc = monthly.reduce((s,m)=>s+m.income,0);
       let totalExp = monthly.reduce((s,m)=>s+m.expense,0);
       let totalBal = totalInc - totalExp;
-      let html = '<table class="data-table"><thead></tr><th>月份</th><th>收入(¥)</th><th>支出(¥)</th><th>结余(¥)</th></tr></thead><tbody>';
+      let html = '<table class="data-table"><thead><tr><th>月份</th><th>收入(¥)</th><th>支出(¥)</th><th>结余(¥)</th></tr></thead><tbody>';
       for(let i=0;i<12;i++){
         const inc = monthly[i].income, exp = monthly[i].expense, bal = inc - exp;
         const balColor = bal > 0 ? '#e06c3c' : (bal < 0 ? '#2a7f4a' : 'inherit');
@@ -523,36 +523,48 @@
     const first = document.querySelector('#bkCategoryGrid .cat-icon'); if(first) first.classList.add('active');
   }
 
-  // 根据当前 rankMode / rankYear / rankMonth 绘制饼图（支出构成 + 收入构成）
+  // ---------- 修复后的饼图更新函数：严格按收入/支出类型和时间范围 ----------
   function updatePieChartsByRank() {
-    // 筛选符合条件的记账记录
-    let filtered = [];
-    if(rankMode === 'month') {
-      filtered = bkRecords.filter(r => {
+    // 1. 根据 rankMode 分别筛选支出和收入记录
+    let expenseRecords = [];
+    let incomeRecords = [];
+    if (rankMode === 'month') {
+      expenseRecords = bkRecords.filter(r => {
         const d = new Date(r.date);
-        return d.getFullYear() === rankYear && d.getMonth() === rankMonth;
+        return r.type === 'expense' && d.getFullYear() === rankYear && d.getMonth() === rankMonth;
+      });
+      incomeRecords = bkRecords.filter(r => {
+        const d = new Date(r.date);
+        return r.type === 'income' && d.getFullYear() === rankYear && d.getMonth() === rankMonth;
       });
     } else {
-      filtered = bkRecords.filter(r => {
+      expenseRecords = bkRecords.filter(r => {
         const d = new Date(r.date);
-        return d.getFullYear() === rankYear;
+        return r.type === 'expense' && d.getFullYear() === rankYear;
+      });
+      incomeRecords = bkRecords.filter(r => {
+        const d = new Date(r.date);
+        return r.type === 'income' && d.getFullYear() === rankYear;
       });
     }
-    // 汇总支出分类金额和收入分类金额
+
+    // 2. 汇总支出数据
     const expenseMap = new Map();
-    const incomeMap = new Map();
-    filtered.forEach(r => {
-      if(r.type === 'expense') {
-        expenseMap.set(r.category, (expenseMap.get(r.category) || 0) + r.amount);
-      } else if(r.type === 'income') {
-        incomeMap.set(r.category, (incomeMap.get(r.category) || 0) + r.amount);
-      }
+    expenseRecords.forEach(r => {
+      expenseMap.set(r.category, (expenseMap.get(r.category) || 0) + r.amount);
     });
-    const totalExpense = Array.from(expenseMap.values()).reduce((a,b)=>a+b,0);
-    const totalIncome = Array.from(incomeMap.values()).reduce((a,b)=>a+b,0);
-    // 支出饼图
+    const totalExpense = Array.from(expenseMap.values()).reduce((a,b)=>a+b, 0);
+
+    // 3. 汇总收入数据
+    const incomeMap = new Map();
+    incomeRecords.forEach(r => {
+      incomeMap.set(r.category, (incomeMap.get(r.category) || 0) + r.amount);
+    });
+    const totalIncome = Array.from(incomeMap.values()).reduce((a,b)=>a+b, 0);
+
+    // 4. 绘制支出饼图
     if(expenseChart) expenseChart.destroy();
-    if(totalExpense === 0) {
+    if (totalExpense === 0) {
       const ctx = document.getElementById('expensePieChart').getContext('2d');
       expenseChart = new Chart(ctx, {
         type: 'pie',
@@ -560,17 +572,33 @@
         options: { plugins: { tooltip: { callbacks: { label: () => '无支出记录' } }, legend: { display: false } } }
       });
     } else {
-      const labels = Array.from(expenseMap.keys());
-      const data = Array.from(expenseMap.values());
       expenseChart = new Chart(document.getElementById('expensePieChart'), {
         type: 'pie',
-        data: { labels, datasets: [{ data, backgroundColor: ['#FFB3BA','#C5E99B','#B5E3FF','#FFD6A5','#D4B8D4','#A7E0E0','#FBC8B5','#C9C9C9','#F4A261','#E9C46A','#2A9D8F','#E76F51'] }] },
-        options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => { const label = ctx.label || ''; const value = ctx.raw; const percent = totalExpense > 0 ? ((value / totalExpense) * 100).toFixed(1) : 0; return `${label}: ¥${value.toFixed(2)} (${percent}%)`; } } } } }
+        data: {
+          labels: Array.from(expenseMap.keys()),
+          datasets: [{ data: Array.from(expenseMap.values()), backgroundColor: ['#FFB3BA','#C5E99B','#B5E3FF','#FFD6A5','#D4B8D4','#A7E0E0','#FBC8B5','#C9C9C9','#F4A261','#E9C46A','#2A9D8F','#E76F51'] }]
+        },
+        options: {
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => {
+                  const label = ctx.label || '';
+                  const value = ctx.raw;
+                  const percent = totalExpense > 0 ? ((value / totalExpense) * 100).toFixed(1) : 0;
+                  return `${label}: ¥${value.toFixed(2)} (${percent}%)`;
+                }
+              }
+            }
+          }
+        }
       });
     }
-    // 收入饼图
+
+    // 5. 绘制收入饼图
     if(incomeChart) incomeChart.destroy();
-    if(totalIncome === 0) {
+    if (totalIncome === 0) {
       const ctx = document.getElementById('incomePieChart').getContext('2d');
       incomeChart = new Chart(ctx, {
         type: 'pie',
@@ -578,17 +606,32 @@
         options: { plugins: { tooltip: { callbacks: { label: () => '无收入记录' } }, legend: { display: false } } }
       });
     } else {
-      const labels = Array.from(incomeMap.keys());
-      const data = Array.from(incomeMap.values());
       incomeChart = new Chart(document.getElementById('incomePieChart'), {
         type: 'pie',
-        data: { labels, datasets: [{ data, backgroundColor: ['#9AD0F5','#C5E99B','#FFD966','#F4ACB7','#FFB347','#B0A8B9'] }] },
-        options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => { const label = ctx.label || ''; const value = ctx.raw; const percent = totalIncome > 0 ? ((value / totalIncome) * 100).toFixed(1) : 0; return `${label}: ¥${value.toFixed(2)} (${percent}%)`; } } } } }
+        data: {
+          labels: Array.from(incomeMap.keys()),
+          datasets: [{ data: Array.from(incomeMap.values()), backgroundColor: ['#9AD0F5','#C5E99B','#FFD966','#F4ACB7','#FFB347','#B0A8B9'] }]
+        },
+        options: {
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => {
+                  const label = ctx.label || '';
+                  const value = ctx.raw;
+                  const percent = totalIncome > 0 ? ((value / totalIncome) * 100).toFixed(1) : 0;
+                  return `${label}: ¥${value.toFixed(2)} (${percent}%)`;
+                }
+              }
+            }
+          }
+        }
       });
     }
   }
 
-  // 刷新月度汇总（不变，但移除饼图绘制）
+  // 刷新月度汇总（不依赖饼图）
   function refreshBookkeepingUI(){
     const recs = bkRecords.filter(r=>{let d=new Date(r.date); return d.getFullYear()===currentBkYear && d.getMonth()===currentBkMonth;});
     let inc=0,exp=0;
@@ -596,13 +639,12 @@
     document.getElementById('monthIncomeBk').innerText=inc.toFixed(2);
     document.getElementById('monthExpenseBk').innerText=exp.toFixed(2);
     document.getElementById('monthBalanceBk').innerText=(inc-exp).toFixed(2);
-    // 饼图完全由排行模块的状态控制，这里只需同步当前的排行时间（若有需要可主动调用一下，但为避免重复，由renderExpenseRanking触发即可）
-    // 保证本月排行与顶部月份一致（如果切换月份，排行模块也会同步改变）
+    // 同步排行模式与当前顶部月份（如果排行模式是本月，则跟随）
     if(rankMode === 'month') {
       rankYear = currentBkYear;
       rankMonth = currentBkMonth;
     }
-    renderExpenseRanking();  // 这会调用 updatePieChartsByRank
+    renderExpenseRanking();  // 内部会调用 updatePieChartsByRank
   }
 
   function addBookkeeping(){ 
@@ -653,7 +695,7 @@
     document.getElementById('recordModal').classList.add('show');
   }
 
-  // 支出排行渲染（与之前相同，但最后调用饼图更新）
+  // 支出排行渲染（保持不变，仅仅在最后调用饼图更新）
   function renderExpenseRanking() {
     let container = document.getElementById('expenseRankingContainer');
     if(!container) return;
@@ -731,11 +773,11 @@
       } else { rankYear++; }
       renderExpenseRanking(); haptic();
     };
-    // 关键：排行渲染完成后，更新饼图
+    // 关键：排行渲染完成后，更新饼图（确保饼图与排行完全联动）
     updatePieChartsByRank();
   }
   
-  // 以下为工时、女生日历、备忘录等原有函数（均未修改，保留完整功能）
+  // ========== 以下为工时、女生日历、备忘录等原有函数（未修改，保留完整功能）==========
   function getWorkMonthlySummary(year, month){
     const daysInMonth = getDaysInMonth(year,month);
     let totalHours=0, totalIncome=0;
@@ -876,7 +918,7 @@
     }
   }
 
-  // 女生日历模块（完整保留）
+  // ---------- 女生日历模块（完整保留）----------
   function getPeriodStartDates(){
     const starts = [];
     const periodDates = Object.keys(menstrualData).filter(k=>menstrualData[k]?.isPeriod).sort();
@@ -1141,7 +1183,7 @@
     renderCycleStatsPanel();
   }
 
-  // 备忘录模块（完整保留）
+  // ---------- 备忘录模块（完整保留）----------
   function renderNoteCards(){
     const filtered = notes.filter(n=> n.categoryId === currentNoteCategoryId);
     const container = document.getElementById('noteListCards');
@@ -1233,7 +1275,7 @@
     if(text){ todos.push({ id:Date.now(), text, completed:false, category:currentTodoCat }); saveAll(); renderTodoItems(); document.getElementById('newTodoText').value=''; haptic(); }
   }
 
-  // 其他功能（密码锁等）
+  // ---------- 其他功能（密码锁等）----------
   function showLock(callback){ if(!passwordEnabled||isUnlocked){ if(callback) callback(); return; }
     const div=document.createElement('div'); div.className='lock-overlay'; let temp='';
     div.innerHTML=`<div style="background:#fff0df; border-radius:48px; padding:24px;"><h3>🔐 请输入6位密码</h3><div style="font-size:2rem; letter-spacing:8px;" id="lockInput">______</div><div id="lockNumpad"></div><div><button id="lockOkBtn">确认</button><button id="lockCancelBtn">取消</button></div></div>`;
